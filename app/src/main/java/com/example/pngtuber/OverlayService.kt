@@ -42,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -468,7 +469,7 @@ class OverlayService : Service() {
         room = r
 
         scope.launch {
-            launch { r.collect { handleEvent(it) } }
+            launch { r.events.onEach { handleEvent(it) }.collect() }
             try {
                 r.connect(url, token)
                 r.localParticipant.setMicrophoneEnabled(true)
