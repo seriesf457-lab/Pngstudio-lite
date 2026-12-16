@@ -47,9 +47,9 @@ Os PNGs dos amigos aparecem flutuando (arraste cada um). Quando alguém troca de
 - Em chamada, o microfone é do LiveKit; a sensibilidade do app só vale no modo sozinho.
 - O tamanho do PNG vale na próxima vez que iniciar.
 
-## Aviso
+## Compilação
 
-O código foi escrito sem poder compilar aqui. As chamadas do LiveKit (versão 2.26.1) foram conferidas na documentação oficial, mas pode aparecer algum erro pequeno de compilação no Android Studio. Se aparecer, copie a mensagem e me envie que eu corrijo.
+O workflow do GitHub compila o APK de debug para instalação manual. Para publicar na Play Store, configure uma assinatura de release e faça os testes de publicação.
 
 ## Estrutura
 

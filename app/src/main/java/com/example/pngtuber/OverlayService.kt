@@ -41,6 +41,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -563,7 +564,7 @@ class OverlayService : Service() {
     }
 
     private fun onData(e: RoomEvent.DataReceived) {
-        val sender = e.participant?.identity?.value ?: e.participantIdentity
+        val sender = e.participant?.identity?.value.orEmpty()
         if (sender.isEmpty()) return
         when (e.topic) {
             "img" -> onImagePacket(sender, e.data)
