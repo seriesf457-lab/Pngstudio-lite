@@ -101,7 +101,8 @@ class OverlayService : Service() {
     // Estado dos amigos (chave = identity)
     private val names = HashMap<String, String>()
     private val cur = HashMap<String, String>()               // sender -> id da expressão atual
-    private val images = HashMap<String, Bitmap>()             // "sender/id" -> imagem
+    private val images = HashMap<String, Bitmap>()             // "sender/id" -> imagem quieto
+    private val talkImages = HashMap<String, Bitmap>()         // "sender/id" -> imagem falando
     private val assembling = HashMap<String, Array<ByteArray?>>()
     private val lastNeed = HashMap<String, Long>()
 
@@ -179,7 +180,7 @@ class OverlayService : Service() {
         }
         store.currentId = id
         val me = createAvatar("me", null, 0) { showMenu() }
-        me.view.setBitmap(store.bitmap(id))
+        me.view.setBitmap(store.shown(id, false))
         myAvatar = me
         startTicker()
         if (callMode) startCall() else startMicMeter()
@@ -356,9 +357,9 @@ class OverlayService : Service() {
 
     private fun selectExpression(id: String) {
         store.currentId = id
-        myAvatar?.view?.apply {
-            setBitmap(store.bitmap(id))
-            bounce()
+        myAvatar?.let { a ->
+            a.view.setBitmap(store.shown(id, a.speaking))
+            a.view.bounce()
         }
         closeMenu()
         if (callMode) publishCurrent(null)
@@ -381,9 +382,22 @@ class OverlayService : Service() {
         }
     }
 
+    /** Mostra o PNG certo: "falando" enquanto fala (se existir), "quieto" caso contrário. */
+    private fun refreshAvatar(a: Avatar) {
+        if (a === myAvatar) {
+            a.view.setBitmap(store.shown(store.currentId, a.speaking))
+        } else {
+            val id = cur[a.key] ?: return
+            val k = "${a.key}/$id"
+            val bmp = (if (a.speaking) talkImages[k] else null) ?: images[k] ?: return
+            a.view.setBitmap(bmp)
+        }
+    }
+
     private fun setSpeaking(a: Avatar, speaking: Boolean) {
         if (a.speaking == speaking) return
         a.speaking = speaking
+        refreshAvatar(a)
         if (speaking) {
             a.lastBounce = System.currentTimeMillis()
             a.view.bounce()
@@ -507,6 +521,7 @@ class OverlayService : Service() {
                 names.remove(id)
                 cur.remove(id)
                 images.keys.filter { it.startsWith("$id/") }.forEach { images.remove(it) }
+                talkImages.keys.filter { it.startsWith("$id/") }.forEach { talkImages.remove(it) }
             }
             is RoomEvent.DataReceived -> onData(event)
             is RoomEvent.Disconnected -> {
@@ -543,21 +558,25 @@ class OverlayService : Service() {
         val r = room ?: return
         val target = findIdentity(r, to) ?: return
         scope.launch(Dispatchers.Default) {
-            val bytes = store.sendBytes(id) ?: return@launch
             val idBytes = id.toByteArray(Charsets.US_ASCII)
             if (idBytes.size != 8) return@launch
-            val total = (bytes.size + CHUNK - 1) / CHUNK
-            for (i in 0 until total) {
-                val part = bytes.copyOfRange(i * CHUNK, minOf(bytes.size, (i + 1) * CHUNK))
-                val pkt = ByteArray(10 + part.size)
-                System.arraycopy(idBytes, 0, pkt, 0, 8)
-                pkt[8] = total.toByte()
-                pkt[9] = i.toByte()
-                System.arraycopy(part, 0, pkt, 10, part.size)
-                val res = r.localParticipant.publishData(pkt, DataPublishReliability.RELIABLE, "img", listOf(target))
-                if (res.isFailure) {
-                    Log.w(TAG, "falha ao enviar imagem", res.exceptionOrNull())
-                    break
+            // primeiro o PNG "quieto" (tópico img), depois o "falando" (tópico imgt), se existir
+            for (talk in listOf(false, true)) {
+                val bytes = store.sendBytes(id, talk) ?: continue
+                val topic = if (talk) "imgt" else "img"
+                val total = (bytes.size + CHUNK - 1) / CHUNK
+                for (i in 0 until total) {
+                    val part = bytes.copyOfRange(i * CHUNK, minOf(bytes.size, (i + 1) * CHUNK))
+                    val pkt = ByteArray(10 + part.size)
+                    System.arraycopy(idBytes, 0, pkt, 0, 8)
+                    pkt[8] = total.toByte()
+                    pkt[9] = i.toByte()
+                    System.arraycopy(part, 0, pkt, 10, part.size)
+                    val res = r.localParticipant.publishData(pkt, DataPublishReliability.RELIABLE, topic, listOf(target))
+                    if (res.isFailure) {
+                        Log.w(TAG, "falha ao enviar imagem", res.exceptionOrNull())
+                        return@launch
+                    }
                 }
             }
         }
@@ -567,7 +586,8 @@ class OverlayService : Service() {
         val sender = e.participant?.identity?.value.orEmpty()
         if (sender.isEmpty()) return
         when (e.topic) {
-            "img" -> onImagePacket(sender, e.data)
+            "img" -> onImagePacket(sender, e.data, false)
+            "imgt" -> onImagePacket(sender, e.data, true)
             "cur" -> {
                 val id = String(e.data, Charsets.US_ASCII)
                 cur[sender] = id
@@ -586,7 +606,7 @@ class OverlayService : Service() {
         publish("need", id.toByteArray(Charsets.US_ASCII), sender)
     }
 
-    private fun onImagePacket(sender: String, d: ByteArray) {
+    private fun onImagePacket(sender: String, d: ByteArray, talk: Boolean) {
         if (d.size <= 10) return
         val id = String(d, 0, 8, Charsets.US_ASCII)
         val total = d[8].toInt() and 0xFF
@@ -594,30 +614,37 @@ class OverlayService : Service() {
         if (total == 0 || idx >= total) return
 
         val key = "$sender/$id"
-        var parts = assembling[key]
+        val asmKey = if (talk) "t:$key" else key
+        var parts = assembling[asmKey]
         if (parts == null || parts.size != total || idx == 0) {
             parts = arrayOfNulls(total)
-            assembling[key] = parts
+            assembling[asmKey] = parts
         }
         parts[idx] = d.copyOfRange(10, d.size)
         if (parts.any { it == null }) return
 
-        assembling.remove(key)
+        assembling.remove(asmKey)
         val out = java.io.ByteArrayOutputStream()
         parts.forEach { out.write(it!!) }
         val bytes = out.toByteArray()
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
-        images[key] = bmp
-        if (cur[sender] == id) showRemote(sender)
+        if (talk) {
+            talkImages[key] = bmp
+            // o PNG "falando" chegou depois: só atualiza, sem pulinho
+            if (cur[sender] == id) remotes[sender]?.let { refreshAvatar(it) }
+        } else {
+            images[key] = bmp
+            if (cur[sender] == id) showRemote(sender)
+        }
     }
 
     private fun showRemote(sender: String) {
         val id = cur[sender] ?: return
-        val bmp = images["$sender/$id"] ?: return
+        if (images["$sender/$id"] == null) return
         val avatar = remotes.getOrPut(sender) {
             createAvatar(sender, names[sender] ?: sender, remotes.size + 1, null)
         }
-        avatar.view.setBitmap(bmp)
+        refreshAvatar(avatar)
         avatar.view.bounce()
     }
 

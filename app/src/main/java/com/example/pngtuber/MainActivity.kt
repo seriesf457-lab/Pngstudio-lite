@@ -33,15 +33,51 @@ class MainActivity : AppCompatActivity() {
     private val callFields = LinkedHashMap<String, EditText>()
     private var pendingCall = false
 
-    private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        val name = nameField.text.toString().trim().ifEmpty { "Expressão ${store.list().size + 1}" }
-        if (store.add(name, uri) == null) {
-            toast("Não consegui abrir essa imagem")
-        } else {
-            nameField.setText("")
+    private var idleUri: Uri? = null
+    private var talkUri: Uri? = null
+    private lateinit var pickedInfo: TextView
+
+    private val pickIdle = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            idleUri = uri
+            updatePicked()
         }
+    }
+
+    private val pickTalk = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            talkUri = uri
+            updatePicked()
+        }
+    }
+
+    private fun updatePicked() {
+        val idle = if (idleUri != null) "✓ escolhido" else "falta escolher"
+        val talk = if (talkUri != null) "✓ escolhido" else "não escolhido (vai usar o parado)"
+        pickedInfo.text = "PNG parado: $idle\nPNG falando: $talk"
+    }
+
+    private fun saveExpression() {
+        val idle = idleUri
+        if (idle == null) {
+            toast("Escolha primeiro o PNG parado")
+            return
+        }
+        if (store.list().size >= 8) {
+            toast("Máximo de 8 expressões")
+            return
+        }
+        val name = nameField.text.toString().trim().ifEmpty { "Expressão ${store.list().size + 1}" }
+        if (store.add(name, idle, talkUri) == null) {
+            toast("Não consegui abrir essa imagem")
+            return
+        }
+        nameField.setText("")
+        idleUri = null
+        talkUri = null
+        updatePicked()
         refreshList()
+        toast("Expressão salva")
     }
 
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -126,7 +162,7 @@ class MainActivity : AppCompatActivity() {
 
         // 1) Expressões
         root.addView(title("1. Suas expressões"))
-        root.addView(note("Use PNGs com fundo transparente. Máximo de 8. Toque no PNG flutuante para trocar de expressão."))
+        root.addView(note("Cada expressão tem 2 PNGs: o parado (quando você está quieto) e o falando (quando você fala). Use PNGs com fundo transparente e do mesmo tamanho. Máximo de 8. Toque no PNG flutuante para trocar de expressão."))
         exprList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(exprList)
         nameField = EditText(this).apply {
@@ -134,9 +170,12 @@ class MainActivity : AppCompatActivity() {
             setSingleLine()
         }
         root.addView(nameField)
-        root.addView(button("Escolher PNG e adicionar") {
-            if (store.list().size >= 8) toast("Máximo de 8 expressões") else pickImage.launch("image/*")
-        })
+        root.addView(button("1. Escolher PNG parado (boca fechada)") { pickIdle.launch("image/*") })
+        root.addView(button("2. Escolher PNG falando (boca aberta)") { pickTalk.launch("image/*") })
+        pickedInfo = note("")
+        updatePicked()
+        root.addView(pickedInfo)
+        root.addView(button("3. Salvar expressão") { saveExpression() })
 
         // 2) Ajustes
         root.addView(title("2. Ajustes"))
@@ -185,6 +224,13 @@ class MainActivity : AppCompatActivity() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
             })
+            store.bitmap(ex.id, true)?.let { talk ->
+                row.addView(ImageView(this).apply {
+                    setImageBitmap(talk)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(6) }
+                })
+            }
             row.addView(TextView(this).apply {
                 text = ex.name + if (ex.id == store.currentId) "  (atual)" else ""
                 setPadding(dp(12), 0, dp(12), 0)

@@ -55,12 +55,24 @@ class ExpressionStore(private val ctx: Context) {
         return arr.toString()
     }
 
-    /** Lê a imagem escolhida, reduz para no máximo 512 px e guarda como PNG. */
-    fun add(name: String, uri: Uri): Expression? {
-        val bmp = decode(uri) ?: return null
+    private fun key(id: String, talk: Boolean) = if (talk) "${id}_talk" else id
+
+    private fun save(id: String, talk: Boolean, bmp: Bitmap) {
+        val k = key(id, talk)
+        File(dir, "$k.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        cache[k] = bmp
+    }
+
+    /**
+     * Guarda uma expressão com dois PNGs: [idleUri] (quieto) e [talkUri] (falando, opcional).
+     * Cada imagem é reduzida para no máximo 512 px.
+     */
+    fun add(name: String, idleUri: Uri, talkUri: Uri? = null): Expression? {
+        val idle = decode(idleUri) ?: return null
+        val talk = if (talkUri != null) (decode(talkUri) ?: return null) else null
         val id = UUID.randomUUID().toString().replace("-", "").take(8)
-        File(dir, "$id.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        cache[id] = bmp
+        save(id, false, idle)
+        if (talk != null) save(id, true, talk)
         val e = Expression(id, name)
         val ed = prefs.edit().putString("expr_json", toJson(list() + e))
         if (currentId == null) ed.putString("current", id)
@@ -70,25 +82,36 @@ class ExpressionStore(private val ctx: Context) {
 
     fun remove(id: String) {
         File(dir, "$id.png").delete()
+        File(dir, "${id}_talk.png").delete()
         cache.remove(id)
+        cache.remove(key(id, true))
         val rest = list().filter { it.id != id }
         val ed = prefs.edit().putString("expr_json", toJson(rest))
         if (currentId == id) ed.putString("current", rest.firstOrNull()?.id)
         ed.apply()
     }
 
-    fun bitmap(id: String): Bitmap? {
-        cache[id]?.let { return it }
-        val f = File(dir, "$id.png")
+    /** PNG da expressão: [talk] = false é o "quieto", true é o "falando" (pode não existir). */
+    fun bitmap(id: String, talk: Boolean = false): Bitmap? {
+        val k = key(id, talk)
+        cache[k]?.let { return it }
+        val f = File(dir, "$k.png")
         if (!f.exists()) return null
         val b = BitmapFactory.decodeFile(f.path) ?: return null
-        cache[id] = b
+        cache[k] = b
         return b
     }
 
+    /** Bitmap a mostrar agora: o "falando" se estiver falando e existir, senão o "quieto". */
+    fun shown(id: String?, speaking: Boolean): Bitmap? {
+        if (id == null) return null
+        if (speaking) bitmap(id, true)?.let { return it }
+        return bitmap(id)
+    }
+
     /** PNG pequeno (até ~256 px) para enviar aos amigos pela chamada. */
-    fun sendBytes(id: String): ByteArray? {
-        val src = bitmap(id) ?: return null
+    fun sendBytes(id: String, talk: Boolean = false): ByteArray? {
+        val src = bitmap(id, talk) ?: return null
         var size = 256
         while (true) {
             val out = ByteArrayOutputStream()
