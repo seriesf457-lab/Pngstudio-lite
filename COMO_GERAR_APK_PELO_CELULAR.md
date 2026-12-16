@@ -1,17 +1,16 @@
 # PNG Flutuante — gerar APK pelo celular
 
-O workflow está configurado para o projeto nesta pasta `PngTuberFlutuante`.
+O workflow está configurado para o projeto na raiz deste repositório.
 
 ## Passos
 1. No GitHub, abra o seu repositório.
-2. Envie o conteúdo desta pasta mantendo a pasta `.github` (incluindo `.github/workflows/android.yml`) e a pasta `app` na raiz do repositório. A estrutura esperada é:
-   - `.github/workflows/android.yml`
+2. Envie o conteúdo desta pasta mantendo a pasta `.github` (incluindo `.github/workflows/main.yml`) e a pasta `app` na raiz do repositório. A estrutura esperada é:
+   - `.github/workflows/main.yml`
    - `app/`
    - `build.gradle.kts`
    - `settings.gradle.kts`
-   - `gradle/`
-3. Se você já enviou a pasta `PngTuberFlutuante` como uma subpasta, use o arquivo `android.yml` e mantenha o workflow na raiz do repositório; ele já compila usando `working-directory: PngTuberFlutuante`.
-4. Abra Actions > Gerar APK Android > Run workflow.
+3. O workflow compila a pasta `app` diretamente na raiz do repositório.
+4. Abra Actions > Build Android APK > Run workflow.
 5. Aguarde a execução terminar. Abra a execução concluída e baixe o artefato `PNG-Flutuante-APK`.
 6. Extraia o ZIP baixado e instale `app-debug.apk` no Android.
 
